@@ -69,7 +69,7 @@ select{font:inherit;color:var(--text);background:none;border:0;max-width:60%}
 .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:10px 16px 14px}
 .prog i{display:block;height:100%;background:var(--accent);width:0;transition:width .25s}
 /* 9:16 preview: top video, subtitles in the middle, bottom video */
-.phone{width:min(62%,250px);aspect-ratio:9/16;margin:4px auto 6px;border-radius:18px;overflow:hidden;background:#000;position:relative;box-shadow:0 8px 30px rgba(0,0,0,.25);container-type:inline-size;cursor:pointer}
+.phone{width:min(62%,250px);aspect-ratio:9/16;margin:4px auto 6px;border-radius:18px;overflow:hidden;background:#000;position:relative;box-shadow:0 0 0 1px var(--line),0 8px 30px rgba(0,0,0,.25);container-type:inline-size;cursor:pointer}
 .phone .top,.phone .bot{position:absolute;left:0;right:0;height:50%;overflow:hidden}
 .phone .top{top:0}.phone .bot{bottom:0}
 .phone video{width:100%;height:100%;object-fit:cover;display:block}
@@ -296,7 +296,7 @@ function vHome(){
   return `<div class="label">Видео для верхней части экрана</div>
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (порядка 100 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 5</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 6</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -338,8 +338,8 @@ function vFsrc(){
 }
 function phoneHTML(){
   const bot=S.store.find(v=>v.id===S.fid);
-  return `<div class="phone" id="phone" data-a="pv"><div class="top"><video id="pvTop" src="${S.top.url}#t=0.001" playsinline preload="auto"></video></div>
-  <div class="bot">${bot?`<video id="pvBot" src="${bot.url}#t=0.001" muted loop playsinline preload="auto"></video>`:`<div class="ph">нет видео</div>`}</div>
+  return `<div class="phone" id="phone" data-a="pv"><div class="top"><video id="pvTop" src="${S.top.url}" playsinline preload="auto"></video></div>
+  <div class="bot">${bot?`<video id="pvBot" src="${bot.url}" muted loop playsinline preload="auto"></video>`:`<div class="ph">нет видео</div>`}</div>
   <div class="band" id="band" style="display:${S.pos==="band"?"block":"none"}"></div>
   <div class="cap ${S.pos==="band"?"":"shadow"}" id="cap" style="top:${posY()}%;color:${S.color};font-family:'${S.font}',sans-serif;font-weight:${FW[S.font]}"></div>
   <div class="hint" id="hint">▶</div></div><p class="tapnote">Нажми на экран, чтобы проверить субтитры со звуком</p>`;
@@ -399,6 +399,10 @@ function vStore(){
 function pvStart(){
   const my=pvTok,cap=$("#cap"),t=$("#pvTop"),b=$("#pvBot"),hint=$("#hint");let lastText=null;
   if(!t)return;
+  /* iPhone рисует первый кадр, только если чуть сдвинуть время */
+  const first=v=>{const f=()=>{if(v.currentTime===0)try{v.currentTime=0.05}catch(_){}};v.readyState>=1?f():v.addEventListener("loadedmetadata",f,{once:true})};
+  first(t);if(b)first(b);
+  t.addEventListener("error",()=>{hint.textContent="Не удалось открыть видео";hint.style.display="block"});
   t.addEventListener("ended",()=>{b&&b.pause();hint.style.display="block"});
   const tick=()=>{if(my!==pvTok||!cap.isConnected)return;
     const i=chunkAt(t.currentTime);const tx=i<0?"":S.chunks[i].text;if(tx!==lastText){cap.textContent=tx;lastText=tx}
@@ -408,7 +412,7 @@ function pvStart(){
 function pvToggle(){
   const t=$("#pvTop"),b=$("#pvBot"),h=$("#hint");if(!t)return;
   if(t.paused){if(t.ended||(t.duration&&t.currentTime>=t.duration-0.05))t.currentTime=0;
-    t.play().catch(()=>{});b&&b.play().catch(()=>{});h.style.display="none"}
+    t.play().catch(()=>{h.textContent="Не удалось запустить видео";h.style.display="block"});b&&b.play().catch(()=>{});h.style.display="none"}
   else{t.pause();b&&b.pause();h.style.display="block"}
 }
 
