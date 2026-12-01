@@ -58,6 +58,7 @@ input::placeholder{color:var(--muted)}
 .tile{aspect-ratio:9/14;border-radius:10px;background:var(--card);overflow:hidden;position:relative;cursor:pointer;border:2px solid transparent}
 .tile.sel{border-color:var(--accent)}
 .tile video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.tile .dur{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;font-weight:500;padding:1px 7px;border-radius:8px;font-variant-numeric:tabular-nums}
 .tile span{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 4px;font-size:11px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.65));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .x{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.5);color:#fff;font-size:13px;cursor:pointer}
 .swatches{display:flex;gap:12px;padding:14px 16px;flex-wrap:wrap}
@@ -180,7 +181,8 @@ async function addFiles(files,type){
     await DB.put({id:"v"+Date.now()+Math.random().toString(36).slice(2,6),name:f.name,type,len:lenOf(dur),dur,thumb:th,blob:f})}
   await loadStore();
 }
-const tileImg=v=>v.turl?`<img src="${v.turl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none">`:`<div class="ph" style="font-size:11px">${esc(v.name)}</div>`;
+const fmtS=t=>{const n=Math.round(t||0);return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")};
+const tileImg=(v,mark)=>(v.turl?`<img src="${v.turl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none">`:`<div class="ph" style="font-size:11px">${esc(v.name)}</div>`)+`<b class="dur">${fmtS(v.dur)}${mark&&v.dur&&v.dur<S.top.dur?" ↻":""}</b>`;
 
 /* ---------- распознавание речи (прямо в телефоне) ---------- */
 async function decodeAudio(file){
@@ -313,7 +315,7 @@ function vHome(){
   <div class="row"><div class="grow">Точность<div class="sub">Точная качает больше и работает дольше</div></div><select id="acc"><option value="fast" ${S.acc==="fast"?"selected":""}>Быстрая</option><option value="good" ${S.acc==="good"?"selected":""}>Точная</option></select></div></div>
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 7</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 8</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -348,7 +350,8 @@ function vFsrc(){
   const list=S.store.filter(v=>v.type===S.ftype&&v.len===S.flen);
   const len=LENS.find(l=>l[0]===S.flen);
   return `<div class="label">${esc(S.ftype)} · ${len[1].toLowerCase()} (${len[2]})</div>
-  ${list.length?`<div class="grid">${list.map(v=>`<div class="tile ${S.fid===v.id?"sel":""}" data-a="fpick" data-v="${v.id}">${tileImg(v)}<span>${esc(v.name)}</span></div>`).join("")}</div>`
+  <p class="note" style="margin:0 16px 12px">Твоё видео сверху идёт ${fmtS(S.top.dur)}. Значок ↻ у видео, которое короче: оно будет повторяться по кругу.</p>
+  ${list.length?`<div class="grid">${list.map(v=>`<div class="tile ${S.fid===v.id?"sel":""}" data-a="fpick" data-v="${v.id}">${tileImg(v,true)}<span>${esc(v.name)}</span></div>`).join("")}</div>`
    :`<div class="empty">В хранилище нет таких видео.<br>Загрузи первое кнопкой ниже.</div>`}
   <label class="btn ghost" style="margin-bottom:10px;cursor:pointer">Загрузить сюда видео<input type="file" id="up2" accept="video/*" multiple hidden></label>
   <button class="btn" data-a="toStyle" ${S.fid&&list.some(v=>v.id===S.fid)?"":"disabled"}>Дальше</button>`;
@@ -363,7 +366,8 @@ function phoneHTML(){
   <div class="hint" id="hint">▶</div></div><p class="tapnote" style="margin-bottom:10px">Нажми на экран, чтобы проверить субтитры со звуком</p>
   <div class="seek"><input type="range" id="sk" min="0" max="${S.top.dur}" step="0.001" value="0" aria-label="Перемотка">
   <div class="tm"><span id="tcur">0:00.000</span><span id="ttot">${fmt(S.top.dur)}</span></div>
-  <div class="nudge">${[["-1","−1 с"],["-0.1","−0,1 с"],["0.1","+0,1 с"],["1","+1 с"]].map(([v,t])=>`<button data-a="nudge" data-v="${v}">${t}</button>`).join("")}</div></div>`;
+  <div class="nudge">${[["-1","−1 с"],["-0.1","−0,1 с"],["0.1","+0,1 с"],["1","+1 с"]].map(([v,t])=>`<button data-a="nudge" data-v="${v}">${t}</button>`).join("")}</div>
+  <button class="btn ghost" data-a="frame" style="margin-top:10px">Сохранить этот кадр картинкой</button></div>`;
 }
 function chunksHTML(){return (S.chunks.length?S.chunks.map((c,i)=>`<button class="chunk" ${c.custom?'style="border-style:dashed"':""} data-a="edit" data-v="${i}">${c.custom?"✎ ":""}${esc(c.text)}</button>`).join(""):`<span class="sub">Речь в видео не найдена.</span>`)+`<button class="chunk" style="color:var(--accent);border-color:var(--accent)" data-a="addcap">+ Надпись</button>`}
 function vStyle(){
@@ -583,6 +587,7 @@ document.addEventListener("click",async e=>{
     document.querySelectorAll(".row[data-a=pos]").forEach(x=>x.classList.toggle("sel",x.dataset.v===v));$("#rbtn").disabled=false;return}
   if(a==="nudge"){const t=$("#pvTop");if(t){t.currentTime=Math.min(t.duration||S.top.dur,Math.max(0,t.currentTime+parseFloat(v)));$("#tcur").textContent=fmt(t.currentTime)}return}
   if(a==="setfrom"||a==="setto"){const t=$("#pvTop");if(t)$(a==="setfrom"?"#eds":"#ede").value=r1(t.currentTime);return}
+  if(a==="frame")return saveFrame();
   if(a==="retry"){if(S.topFile)startTranscribe(S.topFile);return}
   if(a==="edit")return openEd(+v);
   if(a==="addcap")return openEd(-1);
@@ -599,6 +604,17 @@ document.addEventListener("click",async e=>{
 });
 /* редактор фразы: текст и время, а также новые надписи (например «*музыка*») */
 const r1=x=>Math.round(x*1000)/1000;
+/* кадр из верхнего видео как картинка 9:16 (например, для обложки) */
+function saveFrame(){
+  const t=$("#pvTop");if(!t||!t.videoWidth){alert("Видео ещё не загрузилось.");return}
+  const W=1080,H=1920,cv=document.createElement("canvas");cv.width=W;cv.height=H;const g=cv.getContext("2d");
+  g.fillStyle="#000";g.fillRect(0,0,W,H);cover(g,t,0,0,W,H);
+  cv.toBlob(async b=>{
+    const f=new File([b],"cover.jpg",{type:"image/jpeg"});
+    try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e&&e.name==="AbortError")return}
+    const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="cover.jpg";document.body.appendChild(a);a.click();a.remove();
+  },"image/jpeg",0.92);
+}
 function openEd(i){
   const t=$("#pvTop");let c;
   if(t){t.pause();const b=$("#pvBot");b&&b.pause();const h=$("#hint");if(h)h.style.display="block"}
