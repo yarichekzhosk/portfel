@@ -274,7 +274,9 @@ async function transcribe(file,run){
   const files={};
   const cb=p=>{if(p.status==="progress"&&p.total){files[p.file]=[p.loaded,p.total];
     let l=0,t=0;for(const k in files){l+=files[k][0];t+=files[k][1]}setJob({pct:Math.round(l/t*100)})}};
-  const tries=[{encoder_model:"fp32",decoder_model_merged:"q8"},"q8",{encoder_model:"fp32",decoder_model_merged:"fp32"}];
+  try{tf.env.backends.onnx.wasm.numThreads=1}catch(_){}
+  /* точная модель: сначала всё сжатое (q8) — в 2–3 раза меньше памяти, iPhone её не закрывает */
+  const tries=S.acc==="good"?["q8",{encoder_model:"q8",decoder_model_merged:"q4"},{encoder_model:"fp32",decoder_model_merged:"q8"}]:[{encoder_model:"fp32",decoder_model_merged:"q8"},"q8"];
   let asr=null,last=null;
   const mlist=MODELS[S.lang][S.acc];
   for(let mi=0;mi<mlist.length&&!asr;mi++){
@@ -343,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 9</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 10</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
