@@ -345,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 15</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 16</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -433,7 +433,7 @@ function vRender(){
   if(S.result){
     return `<video class="res" src="${S.result.url}" controls playsinline></video>
     <a class="btn" href="${S.result.url}" download="clipsyarik.${S.result.ext}" style="margin-bottom:10px">Сохранить видео</a>
-    ${S.aInfo&&(S.aErr||/aac 0 /.test(S.aInfo)||!/живая/.test(S.aInfo))?`<p class="note" style="margin:0 16px 8px">${S.aInfo}${S.aErr?" · ошибка: "+S.aErr:""}</p>`:""}
+    ${S.aInfo&&(S.aErr||/aac 0 /.test(S.aInfo)||/ниже/.test(S.aInfo))?`<p class="note" style="margin:0 16px 8px">${S.aInfo}${S.aErr?" · ошибка: "+S.aErr:""}</p>`:""}
     <p class="note" style="margin:0 16px 14px">${S.result.method==="wc"?"Ровные 30 кадров в секунду, 1080×1920: должно загружаться в TikTok без лагов.":"Собрано обычной записью: кадры могут идти неровно, и TikTok может лагать. Причина: "+esc(S.wcErr||"неизвестна")}</p>
     ${navigator.canShare?`<button class="btn ghost" data-a="share">Поделиться / сохранить в «Фото»</button>`:""}
     <button class="btn ghost" data-a="again">Новое видео</button>`;
@@ -630,26 +630,24 @@ async function renderWC(){
   const encPlanar=(o,l,r)=>{const n=l.length,bb=new Float32Array(n*2);bb.set(l,0);bb.set(r,n);
     const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/sr*1e6),data:bb});ae.encode(ad);ad.close()};
   let chunksOut=null;
-  if(peak>=1e-5){chunksOut=live;if(live.length&&live[0].o>0){const pad=[];for(let o=0;o<live[0].o;o+=4096){const n=Math.min(4096,live[0].o-o),z=new Float32Array(n);pad.push({o,l:z,r:z})}chunksOut=pad.concat(live)}}
-  else{
-    let ok=false;
-    if(S.top.file&&S.top.file.size<80*1048576){
-      try{
-        const ab=await S.top.file.arrayBuffer();const dac=new (AC_())();
-        const buf=await withTimeout(new Promise((res,rej)=>dac.decodeAudioData(ab,res,rej)),15000,"decode");try{dac.close()}catch(_){}
-        const c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0,ratio=buf.sampleRate/sr,total=Math.floor(buf.length/ratio);
-        chunksOut=[];for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n),r=new Float32Array(n);
-          for(let k=0;k<n;k++){const j=Math.floor((o+k)*ratio);l[k]=c0[j];r[k]=c1[j]}chunksOut.push({o,l,r})}
-        ok=true;src_="из файла";
-      }catch(e){src_="файл не прочитан"}
-    }
-    if(!ok&&S.audio16&&S.audio16.length){
-      const a16=S.audio16,ratio=sr/16000,total=Math.floor(a16.length*ratio);chunksOut=[];
-      for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n);
-        for(let k=0;k<n;k++){const p=(o+k)/ratio,i=Math.floor(p),f=p-i;l[k]=a16[i]*(1-f)+(a16[Math.min(i+1,a16.length-1)])*f}
-        chunksOut.push({o,l,r:l})}
-      src_="из дорожки распознавания (качество ниже)";
-    }
+  /* точный способ: звук декодируется из файла с нуля, без привязки к часам реального времени, поэтому совпадает с картинкой */
+  if(S.top.file&&S.top.file.size<120*1048576){
+    try{
+      const ab=await S.top.file.arrayBuffer();const dac=new (AC_())();
+      const buf=await withTimeout(new Promise((res,rej)=>dac.decodeAudioData(ab,res,rej)),20000,"decode");try{dac.close()}catch(_){}
+      const c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0,ratio=buf.sampleRate/sr,total=Math.floor(buf.length/ratio);
+      const tmp=[];for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n),r=new Float32Array(n);
+        for(let k=0;k<n;k++){const j=Math.floor((o+k)*ratio);l[k]=c0[j];r[k]=c1[j]}tmp.push({o,l,r})}
+      chunksOut=tmp;src_="из файла (точная синхронизация)";
+    }catch(e){chunksOut=null}
+  }
+  if(!chunksOut&&peak>=1e-5){chunksOut=live;if(live.length&&live[0].o>0){const pad=[];for(let o=0;o<live[0].o;o+=4096){const n=Math.min(4096,live[0].o-o),z=new Float32Array(n);pad.push({o,l:z,r:z})}chunksOut=pad.concat(live)}}
+  if(!chunksOut&&S.audio16&&S.audio16.length){
+    const a16=S.audio16,ratio=sr/16000,total=Math.floor(a16.length*ratio);chunksOut=[];
+    for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n);
+      for(let k=0;k<n;k++){const p=(o+k)/ratio,i=Math.floor(p),f=p-i;l[k]=a16[i]*(1-f)+(a16[Math.min(i+1,a16.length-1)])*f}
+      chunksOut.push({o,l,r:l})}
+    src_="из дорожки распознавания (качество ниже)";
   }
   let cnt=0;
   if(chunksOut)for(const c of chunksOut){try{encPlanar(c.o,c.l,c.r);cnt++}catch(e){S.aErr=e.message}}
