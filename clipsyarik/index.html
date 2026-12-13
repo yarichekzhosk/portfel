@@ -345,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 10</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 11</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -581,14 +581,26 @@ async function renderWC(){
   const ae=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>{err=e}});
   ae.configure({codec:"mp4a.40.2",sampleRate:sr,numberOfChannels:2,bitrate:128000});
   /* звук: пишем из верхнего видео */
-  const src=ac.createMediaElementSource(tv),sp=ac.createScriptProcessor(4096,2,2),mute=ac.createGain();
-  mute.gain.value=0;src.connect(sp);sp.connect(mute);mute.connect(ac.destination);
-  let apos=-1;
-  sp.onaudioprocess=e=>{
-    const n=e.inputBuffer.length;if(apos<0)apos=Math.round(tv.currentTime*sr);
-    const buf=new Float32Array(n*2);buf.set(e.inputBuffer.getChannelData(0),0);buf.set(e.inputBuffer.getChannelData(e.inputBuffer.numberOfChannels>1?1:0),n);
+  const src=ac.createMediaElementSource(tv),mute=ac.createGain();mute.gain.value=0;
+  let apos=-1,peak=0;
+  const onAud=(l,r)=>{const n=l.length;if(apos<0)apos=Math.round(tv.currentTime*sr);
+    for(let k=0;k<n;k+=17){const v=Math.abs(l[k]);if(v>peak)peak=v}
+    const buf=new Float32Array(n*2);buf.set(l,0);buf.set(r,n);
     const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(apos/sr*1e6),data:buf});
     ae.encode(ad);ad.close();apos+=n};
+  let node=null;
+  try{
+    if(!ac.audioWorklet)throw new Error("no worklet");
+    const code='class P extends AudioWorkletProcessor{constructor(){super();this.l=new Float32Array(4096);this.r=new Float32Array(4096);this.i=0}process(inp){const c=inp[0];if(c&&c[0]){const a=c[0],b=c[1]||c[0];for(let k=0;k<a.length;k++){this.l[this.i]=a[k];this.r[this.i]=b[k];this.i++;if(this.i===4096){this.port.postMessage([this.l,this.r],[this.l.buffer,this.r.buffer]);this.l=new Float32Array(4096);this.r=new Float32Array(4096);this.i=0}}}return true}}registerProcessor("rec",P)';
+    const mu=URL.createObjectURL(new Blob([code],{type:"application/javascript"}));
+    await withTimeout(ac.audioWorklet.addModule(mu),5000,"worklet");URL.revokeObjectURL(mu);
+    node=new AudioWorkletNode(ac,"rec",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,channelCountMode:"explicit"});
+    node.port.onmessage=e=>onAud(e.data[0],e.data[1]);
+  }catch(_){
+    node=ac.createScriptProcessor(4096,2,2);
+    node.onaudioprocess=e=>{const ib=e.inputBuffer;onAud(new Float32Array(ib.getChannelData(0)),new Float32Array(ib.getChannelData(ib.numberOfChannels>1?1:0)))};
+  }
+  src.connect(node);node.connect(mute);mute.connect(ac.destination);
   try{await withTimeout(ac.resume(),3000,"resume")}catch(_){}
   tv.currentTime=0;if(bv)bv.currentTime=0;
   await tv.play();if(bv)await bv.play();
@@ -602,7 +614,21 @@ async function renderWC(){
       const p=$("#rpb");if(p)p.style.width=Math.round(Math.min(1,t/dur)*100)+"%";
       requestAnimationFrame(loop)};loop()});
   await new Promise(r=>setTimeout(r,250));
-  sp.disconnect();src.disconnect();if(bv)bv.pause();
+  try{src.disconnect();node.disconnect()}catch(_){}if(bv)bv.pause();
+  await new Promise(r=>setTimeout(r,150));
+  /* если звук так и не пришёл (тишина), берём его прямо из файла */
+  if(peak<1e-5&&S.top.file&&S.top.file.size<80*1048576){
+    try{
+      const ab=await S.top.file.arrayBuffer();const dac=new (AC_())();
+      const buf=await withTimeout(new Promise((res,rej)=>dac.decodeAudioData(ab,res,rej)),15000,"decode");try{dac.close()}catch(_){}
+      const ch0=buf.getChannelData(0),ch1=buf.numberOfChannels>1?buf.getChannelData(1):ch0,ratio=buf.sampleRate/sr;
+      const total=Math.floor(buf.length/ratio);
+      for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n),r=new Float32Array(n);
+        for(let k=0;k<n;k++){const j=Math.floor((o+k)*ratio);l[k]=ch0[j];r[k]=ch1[j]}
+        const bb=new Float32Array(n*2);bb.set(l,0);bb.set(r,n);
+        const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/sr*1e6),data:bb});ae.encode(ad);ad.close()}
+    }catch(_){}
+  }
   await ve.flush();await ae.flush();
   if(err)throw err;
   muxer.finalize();try{ac.close()}catch(_){}
@@ -734,7 +760,7 @@ document.addEventListener("change",async e=>{
     const dur=await probe(f);
     if(!dur){alert("Не удалось открыть это видео.");return}
     if(dur>600){alert("Видео длиннее 10 минут. Сначала обрежь его, чтобы распознавание не зависло.");return}
-    S.top={name:f.name,url:URL.createObjectURL(f),dur};S.fid=null;S.pos=null;S.result=null;
+    S.top={name:f.name,file:f,url:URL.createObjectURL(f),dur};S.fid=null;S.pos=null;S.result=null;
     startTranscribe(f);
   }
 });
