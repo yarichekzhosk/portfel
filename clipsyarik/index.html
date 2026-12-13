@@ -345,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 16</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 17</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -612,14 +612,19 @@ async function renderWC(){
   src.connect(node);node.connect(mute);mute.connect(ac.destination);
   try{await withTimeout(ac.resume(),3000,"resume")}catch(_){}
   tv.currentTime=0;if(bv)bv.currentTime=0;
+  await new Promise(r=>setTimeout(r,150));
+  frame();const first=await createImageBitmap(cv);   /* кадр самого начала: им закрываем время, пока видео только разгоняется */
   await tv.play();if(bv)await bv.play();
-  const dur=tv.duration;let n=0;
+  const dur=tv.duration;let n=0,firstIter=true;
   await new Promise((res,rej)=>{let stop=false;tv.onended=()=>{stop=true;res()};
     const loop=()=>{if(stop)return;if(err){stop=true;return rej(err)}
       const t=tv.currentTime;frame();
       /* кадры ставятся строго через 1/30 с: если экран не успел, кадр повторяется, а не сдвигается */
-      while(n/FPS<=t){const vf=new VideoFrame(cv,{timestamp:Math.round(n*1e6/FPS),duration:Math.round(1e6/FPS)});
+      while(n/FPS<=t){
+        const useFirst=firstIter&&n/FPS<t-0.04;
+        const vf=new VideoFrame(useFirst?first:cv,{timestamp:Math.round(n*1e6/FPS),duration:Math.round(1e6/FPS)});
         ve.encode(vf,{keyFrame:n%FPS===0});vf.close();n++}
+      firstIter=false;
       const p=$("#rpb");if(p)p.style.width=Math.round(Math.min(1,t/dur)*100)+"%";
       requestAnimationFrame(loop)};loop()});
   await new Promise(r=>setTimeout(r,250));
