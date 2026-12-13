@@ -267,7 +267,7 @@ async function startTranscribe(f){
 async function transcribe(file,run){
   const chk=()=>{if(S.run!==run)throw new Error("cancel")};
   S.words=[];S.chunks=[];setJob({stage:0,pct:0,err:"",tap:false,note:""});
-  const audio=await getAudio(file);chk();crumb("model",{mb:Math.round(file.size/1048576)});
+  const audio=await getAudio(file);chk();S.audio16=audio;crumb("model",{mb:Math.round(file.size/1048576)});
   if(audio.length<16000*0.5)throw new Error("В видео не нашлось звука.");
   setJob({stage:1,pct:0,note:"",tap:false});
   const tf=await import(TF_URL);chk();tf.env.allowLocalModels=false;
@@ -345,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 11</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 12</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -433,6 +433,7 @@ function vRender(){
   if(S.result){
     return `<video class="res" src="${S.result.url}" controls playsinline></video>
     <a class="btn" href="${S.result.url}" download="clipsyarik.${S.result.ext}" style="margin-bottom:10px">Сохранить видео</a>
+    ${S.aInfo?`<p class="note" style="margin:0 16px 8px">${S.aInfo}${S.aErr?" · ошибка: "+S.aErr:""}</p>`:""}
     <p class="note" style="margin:0 16px 14px">${S.result.method==="wc"?"Ровные 30 кадров в секунду, 1080×1920: должно загружаться в TikTok без лагов.":"Собрано обычной записью: кадры могут идти неровно, и TikTok может лагать. Причина: "+esc(S.wcErr||"неизвестна")}</p>
     ${navigator.canShare?`<button class="btn ghost" data-a="share">Поделиться / сохранить в «Фото»</button>`:""}
     <button class="btn ghost" data-a="again">Новое видео</button>`;
@@ -582,12 +583,11 @@ async function renderWC(){
   ae.configure({codec:"mp4a.40.2",sampleRate:sr,numberOfChannels:2,bitrate:128000});
   /* звук: пишем из верхнего видео */
   const src=ac.createMediaElementSource(tv),mute=ac.createGain();mute.gain.value=0;
-  let apos=-1,peak=0;
+  let apos=-1,peak=0;const live=[];
   const onAud=(l,r)=>{const n=l.length;if(apos<0)apos=Math.round(tv.currentTime*sr);
     for(let k=0;k<n;k+=17){const v=Math.abs(l[k]);if(v>peak)peak=v}
     const buf=new Float32Array(n*2);buf.set(l,0);buf.set(r,n);
-    const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(apos/sr*1e6),data:buf});
-    ae.encode(ad);ad.close();apos+=n};
+    live.push({o:apos,l,r});apos+=n};
   let node=null;
   try{
     if(!ac.audioWorklet)throw new Error("no worklet");
@@ -616,19 +616,35 @@ async function renderWC(){
   await new Promise(r=>setTimeout(r,250));
   try{src.disconnect();node.disconnect()}catch(_){}if(bv)bv.pause();
   await new Promise(r=>setTimeout(r,150));
-  /* если звук так и не пришёл (тишина), берём его прямо из файла */
-  if(peak<1e-5&&S.top.file&&S.top.file.size<80*1048576){
-    try{
-      const ab=await S.top.file.arrayBuffer();const dac=new (AC_())();
-      const buf=await withTimeout(new Promise((res,rej)=>dac.decodeAudioData(ab,res,rej)),15000,"decode");try{dac.close()}catch(_){}
-      const ch0=buf.getChannelData(0),ch1=buf.numberOfChannels>1?buf.getChannelData(1):ch0,ratio=buf.sampleRate/sr;
-      const total=Math.floor(buf.length/ratio);
-      for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n),r=new Float32Array(n);
-        for(let k=0;k<n;k++){const j=Math.floor((o+k)*ratio);l[k]=ch0[j];r[k]=ch1[j]}
-        const bb=new Float32Array(n*2);bb.set(l,0);bb.set(r,n);
-        const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/sr*1e6),data:bb});ae.encode(ad);ad.close()}
-    }catch(_){}
+  /* звук: если живая запись дала тишину, берём из файла, а в крайнем случае из распознанной дорожки */
+  let src_="живая запись";
+  const encPlanar=(o,l,r)=>{const n=l.length,bb=new Float32Array(n*2);bb.set(l,0);bb.set(r,n);
+    const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/sr*1e6),data:bb});ae.encode(ad);ad.close()};
+  let chunksOut=null;
+  if(peak>=1e-5)chunksOut=live;
+  else{
+    let ok=false;
+    if(S.top.file&&S.top.file.size<80*1048576){
+      try{
+        const ab=await S.top.file.arrayBuffer();const dac=new (AC_())();
+        const buf=await withTimeout(new Promise((res,rej)=>dac.decodeAudioData(ab,res,rej)),15000,"decode");try{dac.close()}catch(_){}
+        const c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0,ratio=buf.sampleRate/sr,total=Math.floor(buf.length/ratio);
+        chunksOut=[];for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n),r=new Float32Array(n);
+          for(let k=0;k<n;k++){const j=Math.floor((o+k)*ratio);l[k]=c0[j];r[k]=c1[j]}chunksOut.push({o,l,r})}
+        ok=true;src_="из файла";
+      }catch(e){src_="файл не прочитан"}
+    }
+    if(!ok&&S.audio16&&S.audio16.length){
+      const a16=S.audio16,ratio=sr/16000,total=Math.floor(a16.length*ratio);chunksOut=[];
+      for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n);
+        for(let k=0;k<n;k++){const p=(o+k)/ratio,i=Math.floor(p),f=p-i;l[k]=a16[i]*(1-f)+(a16[Math.min(i+1,a16.length-1)])*f}
+        chunksOut.push({o,l,r:l})}
+      src_="из дорожки распознавания (качество ниже)";
+    }
   }
+  let cnt=0;
+  if(chunksOut)for(const c of chunksOut){try{encPlanar(c.o,c.l,c.r);cnt++}catch(e){S.aErr=e.message}}
+  S.aInfo=`звук: ${src_}, блоков ${cnt}, пик ${peak.toFixed(3)}`;
   await ve.flush();await ae.flush();
   if(err)throw err;
   muxer.finalize();try{ac.close()}catch(_){}
@@ -659,7 +675,7 @@ async function renderMR(){
   return {blob:new Blob(parts,{type}),type,ext:type.includes("mp4")?"mp4":"webm",method:"mr"};
 }
 async function doRender(){
-  S.step="render";S.rerr="";S.result=null;S.wcErr="";render();
+  S.step="render";S.rerr="";S.result=null;S.wcErr="";S.aInfo="";S.aErr="";render();
   let r=null;
   try{r=await renderWC()}
   catch(e){S.wcErr=e.message||String(e);const p=$("#rpb");if(p)p.style.width="0%"}
