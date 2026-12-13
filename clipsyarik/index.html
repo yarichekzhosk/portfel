@@ -345,7 +345,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 14</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 15</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -593,7 +593,7 @@ async function renderWC(){
   /* звук: пишем из верхнего видео */
   const src=ac.createMediaElementSource(tv),mute=ac.createGain();mute.gain.value=0;
   let apos=-1,peak=0;const live=[];
-  const onAud=(l,r)=>{const n=l.length;if(apos<0)apos=Math.max(0,Math.round(tv.currentTime*sr)-n);
+  const onAud=(l,r)=>{const n=l.length;if(apos<0){if(tv.paused||tv.currentTime<0.03)return;apos=Math.max(0,Math.round(tv.currentTime*sr)-n)}
     for(let k=0;k<n;k+=17){const v=Math.abs(l[k]);if(v>peak)peak=v}
     const buf=new Float32Array(n*2);buf.set(l,0);buf.set(r,n);
     live.push({o:apos,l,r});apos+=n};
