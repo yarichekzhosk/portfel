@@ -51,6 +51,7 @@ input::placeholder{color:var(--muted)}
 .radio{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);flex:none;display:grid;place-items:center}
 .sel .radio{border-color:var(--accent);background:var(--accent)}
 .sel .radio::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent-ink)}
+.nb{width:34px;height:34px;border-radius:50%;border:0;background:var(--line);color:var(--text);font:inherit;font-size:20px;cursor:pointer;padding:0}
 .seg{display:flex;background:var(--line);border-radius:10px;padding:2px;margin:0 0 16px}
 .seg button{flex:1;border:0;background:none;font:inherit;font-size:14px;padding:7px 4px;border-radius:8px;color:var(--text);cursor:pointer}
 .seg button.on{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.15);font-weight:600}
@@ -140,11 +141,11 @@ const withTimeout=(p,ms,msg)=>new Promise((res,rej)=>{const t=setTimeout(()=>rej
 const loadScript=u=>new Promise((res,rej)=>{if(window.Mp4Muxer)return res();const s=document.createElement("script");s.src=u;s.onload=res;s.onerror=()=>rej(new Error("Не загрузилась библиотека сборки."));document.head.appendChild(s)});
 
 const S={tab:"make",step:"home",top:null,words:[],chunks:[],ftype:null,flen:"short",fid:null,
-  color:COLORS[0][0],font:FONTS[0],lang:"ru",acc:"fast",nobot:false,fx:"plain",hl:"#ffd400",safe:false,crash:null,drag:false,pos:null,run:0,topFile:null,ed:null,wcErr:"",
+  color:COLORS[0][0],font:FONTS[0],lang:"ru",acc:"fast",nobot:false,fx:"plain",hl:"#ffd400",ash:80,safe:false,crash:null,drag:false,pos:null,run:0,topFile:null,ed:null,wcErr:"",
   chat:[{r:"ai",t:"Проверь субтитры. Если слово распознано неверно, напиши, например: «замени сидел на сидела»."}],
   store:[],sLen:"short",sType:"Все",upType:TYPES[0],job:{stage:0,pct:0,err:""},rerr:"",result:null};
-try{const sv=JSON.parse(localStorage.getItem("cy_set")||"{}");if(sv.lang)S.lang=sv.lang;if(sv.acc)S.acc=sv.acc;if(sv.fx)S.fx=sv.fx;if(sv.hl)S.hl=sv.hl}catch(_){}
-const saveSet=()=>{try{localStorage.setItem("cy_set",JSON.stringify({lang:S.lang,acc:S.acc,fx:S.fx,hl:S.hl}))}catch(_){}};
+try{const sv=JSON.parse(localStorage.getItem("cy_set")||"{}");if(sv.lang)S.lang=sv.lang;if(sv.acc)S.acc=sv.acc;if(sv.fx)S.fx=sv.fx;if(sv.hl)S.hl=sv.hl;if(typeof sv.ash==="number")S.ash=sv.ash}catch(_){}
+const saveSet=()=>{try{localStorage.setItem("cy_set",JSON.stringify({lang:S.lang,acc:S.acc,fx:S.fx,hl:S.hl,ash:S.ash}))}catch(_){}};
 /* «хлебные крошки»: если приложение закрылось само, при следующем запуске мы знаем, на каком шаге */
 const crumb=(step,x)=>{try{localStorage.setItem("cy_run",JSON.stringify({step,...x,t:Date.now()}))}catch(_){}};
 const crumbClear=()=>{try{localStorage.removeItem("cy_run")}catch(_){}};
@@ -345,7 +346,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 17</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 18</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -426,6 +427,9 @@ function vBand(){
   shell("Место субтитров",true);
   return phoneHTML()+`<div class="label">Где писать субтитры? На чёрной полосе посередине или без неё</div>
   <div class="group">${curPos().map(([k,t,s])=>`<div class="row tap ${S.pos===k?"sel":""}" data-a="pos" data-v="${k}"><div class="grow">${t}<div class="sub">${s}</div></div><div class="radio"></div></div>`).join("")}</div>
+  <div class="label">Синхронизация звука</div>
+  <div class="group"><div class="row"><div class="grow">Звук раньше картинки на<div class="sub">Если в готовом видео слова звучат позже, чем люди открывают рот, увеличь. Если раньше, уменьши.</div></div>
+  <div style="display:flex;align-items:center;gap:10px"><button class="nb" data-a="ash" data-v="-20">−</button><b id="ashv" style="min-width:58px;text-align:center">${S.ash} мс</b><button class="nb" data-a="ash" data-v="20">+</button></div></div></div>
   <button class="btn" id="rbtn" data-a="render" ${S.pos===null?"disabled":""}>Собрать видео</button>`;
 }
 function vRender(){
@@ -655,7 +659,16 @@ async function renderWC(){
     src_="из дорожки распознавания (качество ниже)";
   }
   let cnt=0;
-  if(chunksOut)for(const c of chunksOut){try{encPlanar(c.o,c.l,c.r);cnt++}catch(e){S.aErr=e.message}}
+  if(chunksOut){
+    const sh=Math.round(S.ash/1000*sr);   /* >0: звук раньше, <0: позже */
+    const adj=[];
+    if(sh<0){const z=new Float32Array(-sh);adj.push({o:0,l:z,r:z})}
+    for(const c of chunksOut){let o=c.o-sh,l=c.l,r=c.r;
+      if(o+l.length<=0)continue;
+      if(o<0){l=l.subarray(-o);r=r.subarray(-o);o=0}
+      adj.push({o,l,r})}
+    for(const c of adj){try{encPlanar(c.o,c.l,c.r);cnt++}catch(e){S.aErr=e.message}}
+  }
   
   await ve.flush();await ae.flush();
   S.aInfo=`звук: ${src_}, блоков ${cnt}, aac ${aOut} (${Math.round(aBytes/1024)} КБ), опис. ${aMeta}, пик ${peak.toFixed(2)}`;
@@ -721,6 +734,7 @@ document.addEventListener("click",async e=>{
   if(a==="setfrom"||a==="setto"){const t=$("#pvTop");if(t)$(a==="setfrom"?"#eds":"#ede").value=r1(t.currentTime);return}
   if(a==="frame")return saveFrame();
   if(a==="crashok"){S.crash=null;crumbClear();return render()}
+  if(a==="ash"){S.ash=Math.max(-400,Math.min(600,S.ash+Number(v)));saveSet();$("#ashv").textContent=S.ash+" мс";return}
   if(a==="fx"){S.fx=v;saveSet();document.querySelectorAll("#fxseg button").forEach(x=>x.classList.toggle("on",x.dataset.v===v));$("#hlbox").style.display=v==="pop"?"block":"none";return}
   if(a==="hl"){S.hl=v;saveSet();document.querySelectorAll(".sw[data-a=hl]").forEach(x=>x.classList.toggle("on",x.dataset.v===v));return}
   if(a==="retry"){if(S.topFile)startTranscribe(S.topFile);return}
