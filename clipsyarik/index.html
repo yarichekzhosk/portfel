@@ -345,8 +345,8 @@ function vHome(){
   <div class="row"><div class="grow">Точность<div class="sub">Точная качает больше и работает дольше</div></div><select id="acc"><option value="fast" ${S.acc==="fast"?"selected":""}>Быстрая</option><option value="good" ${S.acc==="good"?"selected":""}>Точная</option></select></div></div>
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
-  ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 19</p>
+  ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание",remux:"пересборка звука",render:"сборка видео"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 20</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -580,6 +580,7 @@ function shiftChunks(base,ms,sr){
 /* быстрая пересборка: видео уже закодировано, заново кодируем только звук с новым сдвигом (несколько секунд) */
 async function remuxAudio(){
   const rc=S.result.rc;if(!rc||!rc.base)throw new Error("Нет данных для пересборки.");
+  crumb("remux",{});
   await loadScript(MUX_URL);
   const {Muxer,ArrayBufferTarget}=window.Mp4Muxer,{vch,base,sr,W,H}=rc;
   const muxer=new Muxer({target:new ArrayBufferTarget(),video:{codec:"avc",width:W,height:H},audio:{codec:"aac",sampleRate:sr,numberOfChannels:2},fastStart:"in-memory",firstTimestampBehavior:"offset"});
@@ -598,7 +599,10 @@ async function remuxAudio(){
   await ae.flush();if(err)throw err;
   muxer.finalize();
   const blob=new Blob([muxer.target.buffer],{type:"video/mp4"});
+  try{ae.close()}catch(_){}
+  crumbClear();
   try{URL.revokeObjectURL(S.result.url)}catch(_){}
+  S.result.blob=null;
   S.result={...S.result,blob,url:URL.createObjectURL(blob),applied:S.ash};
 }
 async function renderWC(){
@@ -703,6 +707,11 @@ async function renderWC(){
   if(err)throw err;
   muxer.finalize();try{ac.close()}catch(_){}
   const blob=new Blob([muxer.target.buffer],{type:"video/mp4"});
+  try{ve.close()}catch(_){}try{ae.close()}catch(_){}
+  try{first.close()}catch(_){}
+  for(const el of [tv,bv]){if(el){try{el.pause();el.removeAttribute("src");el.load()}catch(_){}}}
+  try{cv.width=1;cv.height=1}catch(_){}
+  S.audio16=null;
   return {blob,type:"video/mp4",ext:"mp4",method:"wc",rc:{vch,base:chunksOut,sr,W,H,vcodec}};
 }
 /* способ 2 (запасной): обычная запись через MediaRecorder, кадры могут идти неровно */
@@ -729,12 +738,14 @@ async function renderMR(){
   return {blob:new Blob(parts,{type}),type,ext:type.includes("mp4")?"mp4":"webm",method:"mr"};
 }
 async function doRender(){
+  crumb("render",{});
   S.step="render";S.rerr="";S.result=null;S.wcErr="";S.aInfo="";S.aErr="";render();
   let r=null;
   try{r=await renderWC()}
   catch(e){S.wcErr=e.message||String(e);const p=$("#rpb");if(p)p.style.width="0%"}
   if(!r){try{r=await renderMR()}catch(e){S.rerr=e.message||String(e)}}
   if(r){S.firstAsh=S.ash;S.result={...r,url:URL.createObjectURL(r.blob)}}
+  crumbClear();
   if(S.step==="render")render();
 }
 
