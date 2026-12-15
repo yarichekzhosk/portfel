@@ -221,7 +221,10 @@ async function captureAudio(file){
     const src=ac.createMediaElementSource(v),mute=ac.createGain();mute.gain.value=0;
     /* сразу уменьшаем до 16 кГц, чтобы не копить в памяти гигабайты звука */
     const ratio=ac.sampleRate/16000;let ph=0,acc=0,cnt=0;const blocks=[];let cur=new Float32Array(160000),ci=0;
-    const feed=d=>{for(let k=0;k<d.length;k++){acc+=d[k];cnt++;ph+=1;if(ph>=ratio){ph-=ratio;cur[ci++]=acc/cnt;acc=0;cnt=0;if(ci===cur.length){blocks.push(cur);cur=new Float32Array(160000);ci=0}}}};
+    /* заодно сохраняем чистую запись в полном качестве: потом из неё собирается звук финального видео */
+    const hq=[];let hqN=0,hqO=-1;
+    const hqFeed=d=>{if(hqO<0){if(v.paused||v.currentTime<0.03)return;hqO=Math.max(0,Math.round(v.currentTime*ac.sampleRate)-d.length)}hq.push(new Float32Array(d));hqN+=d.length};
+    const feed=d=>{hqFeed(d);for(let k=0;k<d.length;k++){acc+=d[k];cnt++;ph+=1;if(ph>=ratio){ph-=ratio;cur[ci++]=acc/cnt;acc=0;cnt=0;if(ci===cur.length){blocks.push(cur);cur=new Float32Array(160000);ci=0}}}};
     let node=null;
     try{
       if(!ac.audioWorklet)throw new Error("no worklet");
@@ -240,6 +243,8 @@ async function captureAudio(file){
     catch(e){setJob({tap:true});await new Promise((res,rej)=>{S.tapGo=()=>start().then(res,rej)})}
     await new Promise(res=>{const iv=setInterval(()=>setJob({pct:Math.round(v.currentTime/v.duration*100)||0}),500);
       v.onended=()=>{clearInterval(iv);res()}});
+    try{src.disconnect();node.disconnect()}catch(_){}try{ac.close()}catch(_){}
+    try{const all=new Float32Array(hqN);let p=0;hq.forEach(b=>{all.set(b,p);p+=b.length});S.hq={sr:ac.sampleRate,o0:Math.max(0,hqO),data:all}}catch(_){S.hq=null}
     try{src.disconnect();node.disconnect()}catch(_){}try{ac.close()}catch(_){}
     blocks.push(cur.subarray(0,ci));let n=0;blocks.forEach(b=>n+=b.length);
     const out=new Float32Array(n);let o=0;blocks.forEach(b=>{out.set(b,o);o+=b.length});
@@ -346,7 +351,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание",remux:"пересборка звука",render:"сборка видео"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 20</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 21</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
@@ -691,6 +696,14 @@ async function renderWC(){
       chunksOut=tmp;src_="из файла (точная синхронизация)";
     }catch(e){chunksOut=null}
   }
+  if(!chunksOut&&S.hq&&S.hq.data.length){
+    const H=S.hq,ratio=H.sr/sr,total=Math.floor(H.data.length/ratio),off=Math.round(H.o0/ratio);chunksOut=[];
+    if(off>0){for(let o=0;o<off;o+=4096){const n=Math.min(4096,off-o),z=new Float32Array(n);chunksOut.push({o,l:z,r:z})}}
+    for(let o=0;o<total;o+=4096){const n=Math.min(4096,total-o),l=new Float32Array(n);
+      for(let k=0;k<n;k++)l[k]=H.data[Math.min(H.data.length-1,Math.floor((o+k)*ratio))];
+      chunksOut.push({o:off+o,l,r:l})}
+    src_="чистая запись (без сбоев)";
+  }
   if(!chunksOut&&peak>=1e-5){chunksOut=live;if(live.length&&live[0].o>0){const pad=[];for(let o=0;o<live[0].o;o+=4096){const n=Math.min(4096,live[0].o-o),z=new Float32Array(n);pad.push({o,l:z,r:z})}chunksOut=pad.concat(live)}}
   if(!chunksOut&&S.audio16&&S.audio16.length){
     const a16=S.audio16,ratio=sr/16000,total=Math.floor(a16.length*ratio);chunksOut=[];
@@ -787,7 +800,7 @@ document.addEventListener("click",async e=>{
   if(a==="eddel"){if(S.ed!==null&&S.ed>=0)S.chunks.splice(S.ed,1);$("#ed").innerHTML="";S.ed=null;$("#chunks").innerHTML=chunksHTML();return}
   if(a==="render")return doRender();
   if(a==="backband"){S.step="band";return render()}
-  if(a==="again"){S.step="home";S.top=null;S.chunks=[];S.words=[];S.fid=null;S.ftype=null;S.nobot=false;S.pos=null;S.result=null;return render()}
+  if(a==="again"){S.step="home";S.top=null;S.chunks=[];S.words=[];S.fid=null;S.ftype=null;S.nobot=false;S.pos=null;S.result=null;S.hq=null;return render()}
   if(a==="share"){try{const f=new File([S.result.blob],"clipsyarik."+S.result.ext,{type:S.result.type});
     if(navigator.canShare({files:[f]}))await navigator.share({files:[f]})}catch(_){}return}
   if(a==="slen"){S.sLen=v;return render()}
