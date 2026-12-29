@@ -300,13 +300,31 @@ async function transcribe(file,run){
   if(!asr)throw new Error("Не удалось загрузить модель распознавания: "+(last&&last.message||last));
   setJob({stage:2,pct:0});crumb("asr",{mb:Math.round(file.size/1048576)});
   const SR=16000,WIN=(S.lang==="mix"?12:28)*SR,words=[];
+  const base=S.lang==="ru"?{language:"russian",task:"transcribe",return_timestamps:"word"}:S.lang==="mix"?{task:"transcribe",return_timestamps:"word"}:{return_timestamps:"word"};
+  /* защита от «зацикливания» модели: тишина и музыка иногда превращаются в сотни одинаковых слов */
+  const rms=a=>{let t=0;for(let i=0;i<a.length;i+=7)t+=a[i]*a[i];return Math.sqrt(t/Math.ceil(a.length/7))};
+  const toWords=(out,o)=>{const ws=[];for(const c of out.chunks||[]){const w=(c.text||"").trim();if(!w)continue;
+    const s=(c.timestamp[0]??0)+o/SR;const e=c.timestamp[1]==null?s+0.4:c.timestamp[1]+o/SR;ws.push({w,s,e:Math.max(e,s+0.1)})}return ws};
+  const looped=(ws,dur)=>{if(ws.length<6)return false;
+    const norm=ws.map(x=>x.w.toLowerCase().replace(/[^a-zа-яё0-9]/g,""));
+    const cnt={};norm.forEach(w=>cnt[w]=(cnt[w]||0)+1);const top=Math.max(...Object.values(cnt));
+    if(top/ws.length>0.45&&top>=6)return true;
+    if(ws.length/Math.max(1,dur)>6)return true;
+    let run=1,mx=1;for(let i=1;i<norm.length;i++){run=norm[i]===norm[i-1]?run+1:1;if(run>mx)mx=run}
+    return mx>=5};
   for(let o=0;o<audio.length;o+=WIN){
     const part=audio.slice(o,Math.min(o+WIN,audio.length));
-    if(part.length>=SR*0.5){
-      const out=await asr(part,S.lang==="ru"?{language:"russian",task:"transcribe",return_timestamps:"word"}:S.lang==="mix"?{task:"transcribe",return_timestamps:"word"}:{return_timestamps:"word"});chk();
-      for(const c of out.chunks||[]){const w=(c.text||"").trim();if(!w)continue;
-        const s=(c.timestamp[0]??0)+o/SR;const e=c.timestamp[1]==null?s+0.4:c.timestamp[1]+o/SR;
-        words.push({w,s,e:Math.max(e,s+0.1)})}
+    if(part.length>=SR*0.5&&rms(part)>0.004){
+      let ws=toWords(await asr(part,base),o);chk();
+      if(looped(ws,part.length/SR)){
+        /* пробуем ещё раз со штрафом за повторы; если опять цикл, этот кусок пропускаем */
+        try{ws=toWords(await asr(part,{...base,repetition_penalty:1.4,no_repeat_ngram_size:3}),o);chk()}catch(e){if(e.message==="cancel")throw e;ws=[]}
+        if(looped(ws,part.length/SR))ws=[];
+      }
+      /* убираем подряд идущие повторы одного слова (больше двух) */
+      let run=0,prev="";
+      ws=ws.filter(x=>{const k=x.w.toLowerCase().replace(/[^a-zа-яё0-9]/g,"");run=k===prev?run+1:1;prev=k;return run<=2});
+      words.push(...ws);
     }
     setJob({pct:Math.min(100,Math.round((o+WIN)/audio.length*100))});
   }
@@ -359,7 +377,7 @@ function vHome(){
   <label class="btn" style="margin-bottom:12px;cursor:pointer">Выбрать видео из галереи<input type="file" id="topf" accept="video/*" hidden></label>
   <p class="note" style="margin:6px 16px">Приложение распознает речь и сделает субтитры точно по времени. В первый раз нужно скачать модель распознавания (быстрая примерно 100 МБ, точная примерно 250 МБ, нужен интернет), потом она сохранится на телефоне. Видео лучше до 10 минут.</p>
   ${S.crash?`<div class="group" style="margin-top:6px"><div class="row"><div class="grow"><b>Прошлый раз приложение закрылось</b><div class="sub">На шаге «${({audio:"чтение звука",model:"загрузка модели",asr:"распознавание",remux:"пересборка звука",render:"сборка видео"})[S.crash.step]||S.crash.step}», видео ${S.crash.mb||"?"} МБ. Включён безопасный режим: звук читается в реальном времени.${S.crash.step!=="audio"&&S.acc==="good"?" Попробуй точность «Быстрая»: точная модель может не помещаться в память.":""}</div></div></div><div class="row tap" data-a="crashok"><div class="grow" style="color:var(--accent)">Понятно</div></div></div>`:""}
-  <p class="note" style="margin:24px 16px 0;text-align:center">версия 22</p>
+  <p class="note" style="margin:24px 16px 0;text-align:center">версия 23</p>
   ${S.top&&S.chunks.length?`<div class="group" style="margin-top:18px"><div class="row tap" data-a="resume"><div class="grow"><b>Продолжить с «${esc(S.top.name)}»</b><div class="sub">Субтитры уже распознаны</div></div><span style="color:var(--accent)">›</span></div></div>`:""}`;
 }
 function vWork(){
